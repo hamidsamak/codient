@@ -26,16 +26,20 @@ code --install-extension codient-*.vsix
 
 - 🤖 Multi-model AI support (Claude, ChatGPT, Gemini, DeepSeek)
 - 💬 Sidebar chat view with a keyboard shortcut
-- 📂 Analyze and edit single or multiple files
+- 📂 Analyze, edit, and create single or multiple files
 - 📌 Preselect the files to edit, with a clear-selection button
+- 📎 Read-only context files for reference
 - 🔍 Read-only shell commands for project exploration before edits
-- 💾 Safe overwrite mode with automatic backups
+- 💾 Changes applied with automatic backups
 - 👁️ Preview changes before applying them
-- 🔁 Retry button for failed messages
+- 🧾 Inline diffs, copy buttons, and HTML export in the chat
+- 🔗 Continue a specific conversation with a saved chat ID
+- 🔁 Retry failed messages and resume interrupted tasks
 - 📝 Prompt draft is preserved when the webview reloads
 - 🌐 Browser session mode (persistent login)
 - 👤 Multi-profile Chrome support (separate sessions per account)
 - 🛰️ Proxy support (HTTP / SOCKS5)
+- 📏 Custom rules appended to the built-in prompt rules
 - 🎛️ Configurable file extensions and excluded directories
 
 ---
@@ -47,7 +51,14 @@ Open the Codient chat from the activity bar, or press:
 - Windows/Linux: `Ctrl + Shift + C`
 - Mac: `Cmd + Alt + C`
 
-From the chat you can write a prompt, choose the files to edit, send the request, and retry if a message fails. Your unsent prompt is kept even if the view reloads.
+From the chat you can write a prompt, choose the files, and send the request with the **Send** button or `Ctrl+Enter` (`Cmd+Enter` on Mac). Changes returned by the AI are **applied directly to your files**, with automatic backup.
+
+- **+ Edit files** selects the files the AI may modify. The active editor file is added automatically.
+- **+ Context files** selects read-only reference files.
+- **Retry** resends a failed message.
+- **Resume** appears if the browser was closed during a request.
+
+Your unsent prompt is kept even if the view reloads.
 
 ---
 
@@ -66,17 +77,17 @@ Opens the Codient chat view in the sidebar.
 
 ### Codient: Ask AI
 
-Analyze and edit files using AI. Changes are applied directly, with automatic backup.
+Asks for your request, the files to edit (or your last selection), and optional context files. Changes are applied directly, with automatic backup.
 
 Use this for:
 - Bug fixing
 - Code review
 - Optimization suggestions
-- Adding comments or improvements
+- Adding features or improvements
 
 ### Codient: Preview Changes
 
-Same as Ask AI but without modifying files, so you can review the suggested changes first.
+Same as Ask AI but without modifying your files. A diff report opens so you can review the suggested changes first.
 
 Use this for:
 - Reviewing AI suggestions before applying
@@ -84,22 +95,23 @@ Use this for:
 
 ### Codient: Open Browser Session
 
-Opens a persistent AI web session in Chrome using the **currently active profile** (set via Settings or `Codient: Switch Profile`).
+Opens a persistent AI web session in Chrome using the **currently active profile** and model.
 
 Use this for:
 - Logging in to AI accounts
 - Manual AI interaction
 - Login-based workflows
 
-> To log in with a different profile, first run `Codient: Switch Profile`, then open the browser session.
+> Log in once through this command before sending your first request. To log in with a different profile, first run `Codient: Switch Profile`.
 
 ### Codient: Switch Profile
 
 Interactively switch between Chrome profiles.
 
 - Shows a list of all existing profiles from `~/.codient/profiles/`
-- Lets you type a new profile name to create one on the fly
+- Lets you enter a new profile name to create one on the fly
 - Updates the `codient.profile` setting globally
+- If a chat ID is saved, asks whether to keep it or start a new chat
 
 Use this for:
 - Switching between work and personal accounts
@@ -107,11 +119,15 @@ Use this for:
 
 ### Codient: Switch Model
 
-Interactively switch the AI model (Claude, ChatGPT, Gemini, DeepSeek).
+Interactively switch the AI model (Default, Claude, ChatGPT, Gemini, DeepSeek).
 
 ### Codient: Set Chat ID / Clear Chat ID / Chat ID Options
 
-Set or clear a chat ID so requests continue in a specific conversation. `Chat ID Options` opens a menu for both actions.
+Set or clear a chat ID so requests continue in a specific conversation. You can paste a chat URL or the ID itself. Chat IDs are saved per workspace and per model. `Chat ID Options` opens a menu for these actions and for switching the model.
+
+### Codient: Resume Interrupted Task
+
+Reopens the saved chat for the current model. A complete last response is applied, and a cut-off one is requested again. Requires a saved chat ID.
 
 ---
 
@@ -119,11 +135,12 @@ Set or clear a chat ID so requests continue in a specific conversation. `Chat ID
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `codient.model` | `Default` | AI model to use: `Default`, `Claude`, `ChatGPT`, `Gemini`, `DeepSeek` |
+| `codient.model` | `Default` | AI model to use: `Default`, `Claude`, `ChatGPT`, `Gemini`, `DeepSeek`. `Default` currently uses DeepSeek. |
 | `codient.profile` | `default` | Chrome profile to use. Use `Codient: Switch Profile` to change interactively. |
-| `codient.proxy` | `` | Proxy address (e.g. `http://127.0.0.1:8080` or `socks5://127.0.0.1:1080`). Leave empty to disable. |
-| `codient.codeExtensions` | `.py`, `.js`, `.ts`, `.jsx`, `.tsx`, `.java`, `.cpp`, `.c`, `.go`, `.rs`, `.php`, `.rb`, `.html`, `.css`, `.scss`, `.sass`, `.less`, `.json` | File extensions to include when scanning for code files. |
-| `codient.excludeDirs` | `node_modules`, `.git`, `dist`, `build`, `__pycache__`, `venv`, `env`, `.venv` | Directory names to exclude when scanning for code files. |
+| `codient.proxy` | empty | Proxy address (e.g. `http://127.0.0.1:8080` or `socks5://127.0.0.1:1080`). Leave empty to disable. |
+| `codient.codeExtensions` | `.py`, `.js`, `.ts`, `.jsx`, `.tsx`, `.java`, `.cpp`, `.c`, `.go`, `.rs`, `.php`, `.rb`, `.html`, `.css`, `.scss`, `.sass`, `.less`, `.json` | File extensions listed in the file pickers of `Ask AI` and `Preview Changes`. |
+| `codient.excludeDirs` | `node_modules`, `.git`, `dist`, `build`, `__pycache__`, `venv`, `env`, `.venv` | Directory names to exclude from the file pickers. |
+| `codient.customRules` | empty | Extra rules appended after the built-in rules, one per item. Changes take effect in a new chat. |
 
 To restrict a large project to certain files, override the arrays in your workspace `.vscode/settings.json`:
 
@@ -134,6 +151,10 @@ To restrict a large project to certain files, override the arrays in your worksp
 }
 ```
 
+New chats include a project tree up to three levels deep. Entries from `.gitignore` and `.codientignore` are left out (exact names or extensions such as `*.log` only).
+
+
+---
 ---
 
 ## Profiles
@@ -155,7 +176,6 @@ Each profile is stored under:
 ```
 
 You can have as many profiles as you need: `default`, `work`, `personal`, `client-x`, etc.
-
 ---
 
 ## Contributing
