@@ -241,11 +241,12 @@ async function sendPrompt(page, model, fullQuestion, { debug = false, debugDir =
   return { success: true, newChatUrl };
 }
 
-async function sendFollowUp(page, model, extraFilesContent, { debug = false, debugDir = null, missingFiles = [], onLog = () => {} } = {}) {
+async function sendFollowUp(page, model, extraFilesContent, { debug = false, debugDir = null, missingFiles = [], notes = [], onLog = () => {} } = {}) {
   const config = MODEL_CONFIG[model];
   const { numberLines } = require('./fileOps');
 
-  let followUp = 'Here are the additional files you requested:\n';
+  let followUp = notes.length ? `${notes.join('\n')}\n` : '';
+  if (extraFilesContent.length) followUp += 'Here are the files:\n';
   for (const [fileName, filePath, content] of extraFilesContent) {
     const numbered = numberLines(content);
     followUp += `\n<file name="${fileName}" path="${filePath}">\n<![CDATA[\n${numbered}\n]]>\n</file>\n`;

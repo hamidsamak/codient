@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const core = require('./core');
 const { getOpenEditorFiles } = require('./editorFiles');
+const { approveRoot } = require('./approveRoot');
 
 const CHAT_IDS_STATE_KEY = 'codient.chatIds';
 const APPLIED_HASH_STATE_KEY = 'codient.lastAppliedResponse';
@@ -214,6 +215,7 @@ class ChatViewProvider {
         proxy: this.getConfig('proxy', '') || null,
         chatId,
         cwd,
+        approveRoot,
         nonInteractive: true,
         customRules: this.getConfig('customRules', []),
         onLog: (line) => this.onLog(line),
@@ -294,6 +296,7 @@ class ChatViewProvider {
       proxy: this.getConfig('proxy', '') || null,
       skipHash,
       cwd,
+      approveRoot,
       overwrite: true,
       nonInteractive: true,
       onLog: (line) => this.onLog(line),

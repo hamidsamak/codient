@@ -63,7 +63,7 @@ function applyHunks(oldContent, hunks) {
   const lines = splitLines(oldContent);
 
   const sortKey = (h) => (h.op === 'add' ? h.after : h.start);
-  const sorted = [...hunks].sort((a, b) => sortKey(b) - sortKey(a));
+  const sorted = [...hunks].sort((a, b) => sortKey(b) - sortKey(a) || (a.op === 'add' ? -1 : 1));
 
   for (const h of sorted) {
     if (h.op === 'replace') {
@@ -84,7 +84,23 @@ function applyHunks(oldContent, hunks) {
   return result;
 }
 
+function validateHunks(content, hunks) {
+  const total = splitLines(content).length;
+  const ranges = hunks.filter((h) => h.op !== 'add').sort((a, b) => a.start - b.start);
+  for (let i = 0; i < ranges.length; i++) {
+    const { start, end } = ranges[i];
+    if (start < 1 || end < start || end > total) return `lines ${start}-${end} are outside the file (${total} lines)`;
+    if (i > 0 && start <= ranges[i - 1].end) return `hunks overlap at line ${start}`;
+  }
+  for (const h of hunks.filter((x) => x.op === 'add')) {
+    if (h.after > total) return `after="${h.after}" is outside the file (${total} lines)`;
+    if (ranges.some((r) => r.start <= h.after && h.after < r.end)) return `insert after line ${h.after} falls inside another hunk`;
+  }
+  return null;
+}
+
 module.exports = {
+  validateHunks,
   ensureDir,
   readFile,
   writeFile,

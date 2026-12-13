@@ -4,7 +4,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { ensureDir, readFile } = require('./fileOps');
-const { buildPrompt, collectFiles } = require('./prompt');
+const { buildPrompt, collectFiles, buildTreeBlock } = require('./prompt');
+const {
+  rootOf, displayPath, expandHome, extractDirs, suggestRoot, isGrantable, isDirectory,
+  hashContent, loadState, saveState, markSeen,
+} = require('./workspace');
 const { executeCommands } = require('./commands');
 const { showHistory, rollbackFile } = require('./backup');
 const {
@@ -99,42 +103,98 @@ async function waitDoneWithin(page, config, ms) {
   return false;
 }
 
+const MAX_REFRESH_FILES = 10;
+const MAX_REFRESH_CHARS = 200000;
+
+function chatIdFromUrl(url) {
+  return url ? url.split(/[?#]/)[0].split('/').filter(Boolean).pop() : null;
+}
+
+async function requestRoot(dir, state, approveRoot, onLog) {
+  if (!approveRoot || !isGrantable(dir) || !(await approveRoot(dir))) {
+    onLog(`🚫 Access not granted: ${dir}`);
+    return false;
+  }
+  state.roots.push(dir);
+  onLog(`📂 Access granted: ${dir}`);
+  return true;
+}
+
+function staleFiles(state, cwd, roots, skip) {
+  const entries = [];
+  let size = 0;
+  for (const [filePath, hash] of Object.entries(state.seen)) {
+    if (entries.length >= MAX_REFRESH_FILES) break;
+    if (skip.has(filePath) || !rootOf(filePath, roots)) continue;
+    if (!fs.existsSync(filePath)) {
+      delete state.seen[filePath];
+      continue;
+    }
+    const content = readFile(filePath);
+    if (hashContent(content) === hash || size + content.length > MAX_REFRESH_CHARS) continue;
+    size += content.length;
+    entries.push([displayPath(cwd, filePath), filePath, content]);
+  }
+  return entries;
+}
+
 async function runResponseLoop(page, model, opts) {
   const {
     overwrite, backupDir, reportDir, cwd, onLog, openReport, maxRounds,
     nonInteractive, resolveMissingFile, debug, debugDir,
+    state, persist, approveRoot,
   } = opts;
 
   let finalDiffs = [];
   let finalWritten = [];
   let finalReportPath = null;
   let finalExplanationHtml = '';
+  let unresolved = null;
+
+  const followUp = (files, extra = {}) => sendFollowUp(page, model, files, { debug, debugDir, onLog, ...extra });
 
   for (let round = 0; round < maxRounds; round++) {
+    const roots = [cwd, ...state.roots];
     const result = await processResponse(page, model, {
-      overwrite, backupDir, reportDir, currentDir: cwd, onLog, openReport,
+      overwrite, backupDir, reportDir, currentDir: cwd, onLog, openReport, roots, seen: state.seen,
     });
 
     if (result === null) break;
+
+    if (result.rejected) {
+      unresolved = result.rejected.map((r) => `${r.fileName}: ${r.reason}`).join('; ');
+      const fresh = result.rejected
+        .filter((r) => r.resend)
+        .map((r) => [r.fileName, r.filePath, readFile(r.filePath)]);
+      const notes = [
+        'None of your changes were applied:',
+        ...result.rejected.map((r) => `- ${r.fileName}: ${r.reason}`),
+        'Send the complete response again, with every file change, using the latest line numbers.',
+      ];
+      if (!(await followUp(fresh, { notes }))) break;
+      markSeen(state, fresh);
+      persist();
+      continue;
+    }
+
     if (result.runCommands) {
       onLog(`\n🖥️  AI requested ${result.commands.length} read-only command(s) (round ${round + 1}):`);
       for (const c of result.commands) {
         if (c.reason) onLog(`   Reason: ${c.reason}`);
-
       }
 
-      const outputs = await executeCommands(result.commands, cwd, { onLog });
+      const outputs = await executeCommands(result.commands, cwd, { onLog, roots });
       const pseudoFiles = outputs.map((o, i) => {
         const name = `command_output_${i + 1}.txt`;
-        return [name, path.join(cwd, name), o.text];
+        return [name, name, o.text];
       });
 
-      const cmdFollowUpOk = await sendFollowUp(page, model, pseudoFiles, { debug, debugDir, missingFiles: [], onLog });
-      if (!cmdFollowUpOk) break;
+      if (!(await followUp(pseudoFiles))) break;
       continue;
     }
 
     if (!result.needMoreInfo) {
+      unresolved = null;
       finalDiffs = result.diffs || [];
       finalWritten = result.writtenFiles || [];
       finalReportPath = result.reportPath || null;
@@ -149,44 +209,57 @@ async function runResponseLoop(page, model, opts) {
 
     const extraFilesContent = [];
     const missingFiles = [];
+    const notes = [];
     for (const reqFile of requestedFiles) {
-      const filePath = path.join(cwd, reqFile);
-      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-        try {
+      const filePath = path.resolve(cwd, expandHome(reqFile));
+      const known = rootOf(filePath, [cwd, ...state.roots]);
+      if (!known) {
+        const dir = suggestRoot(filePath);
+        if (!(await requestRoot(dir, state, approveRoot, onLog))) {
+          notes.push(`Access to ${reqFile} was not granted. Do not change anything there.`);
+          continue;
+        }
+        notes.push(buildTreeBlock(dir));
+      }
 
-          extraFilesContent.push([reqFile, filePath, readFile(filePath)]);
-          onLog(`   ✅ Found: ${reqFile}`);
+      const name = displayPath(cwd, filePath);
+      if (isDirectory(filePath)) {
+        if (known) notes.push(buildTreeBlock(filePath, 'Directory'));
+      } else if (fs.existsSync(filePath)) {
+        try {
+          extraFilesContent.push([name, filePath, readFile(filePath)]);
+          onLog(`   ✅ Found: ${name}`);
         } catch (e) {
-          onLog(`   ❌ Could not read ${reqFile}: ${e.message}`);
+          onLog(`   ❌ Could not read ${name}: ${e.message}`);
         }
       } else {
-        onLog(`   ⚠️  File not found: ${reqFile} — AI will create it`);
-        missingFiles.push(reqFile);
+        let loaded = false;
         if (!nonInteractive && resolveMissingFile) {
           const userPath = await resolveMissingFile(reqFile);
           if (userPath && fs.existsSync(userPath) && fs.statSync(userPath).isFile()) {
-            try {
-              extraFilesContent.push([reqFile, userPath, readFile(userPath)]);
-              missingFiles.pop();
-              onLog(`   ✅ Loaded: ${userPath}`);
-            } catch (e) {
-              onLog(`   ❌ Could not read ${userPath}: ${e.message}`);
-            }
+            extraFilesContent.push([displayPath(cwd, userPath), path.resolve(userPath), readFile(userPath)]);
+            loaded = true;
           }
+        }
+        if (!loaded) {
+          onLog(`   ⚠️  File not found: ${name}`);
+          missingFiles.push(name);
         }
       }
     }
 
-    const followUpOk = await sendFollowUp(page, model, extraFilesContent, { debug, debugDir, missingFiles, onLog });
-    if (!followUpOk) break;
+    if (!(await followUp(extraFilesContent, { missingFiles, notes }))) break;
+    markSeen(state, extraFilesContent);
+    persist();
   }
+
+  if (unresolved) throw new Error(`No changes were applied. ${unresolved}`);
 
   return {
     diffs: finalDiffs,
     written: finalWritten,
     reportPath: finalReportPath,
     explanationHtml: finalExplanationHtml,
-
   };
 }
 
@@ -203,6 +276,7 @@ async function resumeTask(options) {
     maxRounds = 10,
     onLog = () => {},
     openReport = defaultOpenReport,
+    approveRoot = null,
   } = options;
 
   if (!chatId) {
@@ -254,9 +328,11 @@ async function resumeTask(options) {
       onLog('📥 Processing the last response from the chat');
     }
 
+    const state = loadState(model, chatId);
     const loop = await runResponseLoop(page, model, {
       overwrite, backupDir, reportDir, cwd, onLog, openReport, maxRounds,
       nonInteractive, resolveMissingFile: null, debug: false, debugDir,
+      state, approveRoot, persist: () => saveState(model, chatId, state),
     });
     const lastResponseHash = await currentResponseHash(page, model);
 
@@ -298,6 +374,7 @@ async function runTask(options) {
     openReport = defaultOpenReport,
     resolveMissingFile = null,
     customRules = [],
+    approveRoot = null,
   } = options;
 
   const { backupDir, reportDir, profilesBaseDir, debugDir } = dirs();
@@ -336,7 +413,24 @@ async function runTask(options) {
       }
     }
 
-    const fullQuestion = buildPrompt(question, contextFiles, validFiles, cwd, { includeRules, includeContext, customRules });
+    const state = loadState(model, usedChatId);
+
+    const newRoots = [];
+    for (const dir of extractDirs(question)) {
+      if (rootOf(dir, [cwd, ...state.roots])) continue;
+      if (await requestRoot(dir, state, approveRoot, onLog)) newRoots.push(dir);
+    }
+    const treeDirs = includeContext ? state.roots.filter(isDirectory) : newRoots;
+
+    const sentPaths = new Set(validFiles.map(([, filePath]) => path.resolve(filePath)));
+    const refreshed = staleFiles(state, cwd, [cwd, ...state.roots], sentPaths);
+    if (refreshed.length) onLog(`🔄 Sending ${refreshed.length} changed file(s) again`);
+
+    const fullQuestion = buildPrompt(question, contextFiles, validFiles, cwd, {
+      includeRules, includeContext, customRules, treeDirs,
+      includeWorkspaceRules: includeRules || !state.workspaceRules,
+      extraFiles: refreshed,
+    });
 
     const sendResult = await sendPrompt(page, model, fullQuestion, {
       debug, debugDir, chatId: nav.valid ? nav.chatId : null, onLog,
@@ -346,9 +440,16 @@ async function runTask(options) {
     }
     chatResult.newChatUrl = sendResult.newChatUrl;
 
+    const persist = () => saveState(model, usedChatId || chatIdFromUrl(guessChatUrl(page, model)), state);
+    state.workspaceRules = true;
+    markSeen(state, validFiles.map(([name, filePath]) => [name, filePath, readFile(filePath)]));
+    markSeen(state, refreshed);
+    persist();
+
     const loop = await runResponseLoop(page, model, {
       overwrite, backupDir, reportDir, cwd, onLog, openReport, maxRounds,
       nonInteractive, resolveMissingFile, debug, debugDir,
+      state, persist, approveRoot,
     });
     const finalDiffs = loop.diffs;
     const finalWritten = loop.written;

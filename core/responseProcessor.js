@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { readFile, writeFile, ensureDir, parseHunks, applyHunks } = require('./fileOps');
+const { readFile, writeFile, ensureDir, parseHunks, applyHunks, validateHunks } = require('./fileOps');
+const { rootOf, displayPath, expandHome, hashContent } = require('./workspace');
 const { formatTimestamp, unifiedDiffLines, generateDiffHtml } = require('./backup');
 const { MODEL_CONFIG } = require('./modelConfig');
 
@@ -75,6 +76,8 @@ async function processResponse(page, model, options) {
     currentDir,
     onLog = () => {},
     openReport = null,
+    roots = [currentDir],
+    seen = {},
   } = options;
 
   const config = MODEL_CONFIG[model];
@@ -133,68 +136,92 @@ async function processResponse(page, model, options) {
 
     const diffs = [];
     const writtenFiles = [];
+    const planned = [];
+    const rejected = [];
+    const targets = new Set();
 
     for (const match of matches) {
-      const fileName = match.groups.name;
-      let filePath = match.groups.path;
+      const filePath = path.resolve(currentDir, expandHome(match.groups.path));
+      const fileName = displayPath(currentDir, filePath);
       const action = (match.groups.action || 'edit').toLowerCase();
       const rawContent = (match.groups.content || '').trim();
+      const reject = (reason, resend = false) => {
+        onLog(`⛔ ${fileName}: ${reason}`);
+        rejected.push({ filePath, fileName, reason, resend });
+      };
 
-      if (!path.isAbsolute(filePath)) filePath = path.join(currentDir, filePath);
+      const root = rootOf(filePath, roots);
+      if (!root) {
+        reject('outside the allowed directories (request the directory with need_more_info first)');
+        continue;
+      }
+      if (targets.has(filePath)) {
+        reject('listed more than once; put all its hunks in one <file> tag');
+        continue;
+      }
+      targets.add(filePath);
 
-      const isNewFile = action === 'create';
-      onLog(isNewFile ? `🆕 New file to create: ${fileName}` : `✏️  Editing existing file: ${fileName}`);
+      const exists = fs.existsSync(filePath);
+      const oldContent = exists ? readFile(filePath) : '';
+      if (exists && seen[filePath] !== hashContent(oldContent)) {
+        reject(seen[filePath] ? 'changed since you last received it' : 'you have not received this file', true);
+        continue;
+      }
 
-      let oldContent = '';
-      if (fs.existsSync(filePath)) {
-        oldContent = readFile(filePath);
-
-        const ts = formatTimestamp();
-        const relPath = path.relative(currentDir, filePath);
-        const relDir = path.dirname(relPath);
-        const ext = path.extname(filePath);
-        const name = path.basename(filePath, ext);
-
-        let backupPath;
-        if (relDir && relDir !== '.') {
-          const backupSubdir = path.join(backupDir, relDir);
-          ensureDir(backupSubdir);
-          backupPath = path.join(backupSubdir, `${name}_${ts}${ext}`);
-        } else {
-          backupPath = path.join(backupDir, `${name}_${ts}${ext}`);
+      let codeContent = rawContent;
+      if (action !== 'create') {
+        if (!exists) {
+          reject('does not exist; use action="create" for a new file');
+          continue;
         }
+        const hunks = parseHunks(rawContent);
+        if (hunks.length === 0) {
+          reject('no valid <hunk> tags', true);
+          continue;
+        }
+        const problem = validateHunks(oldContent, hunks);
+        if (problem) {
+          reject(problem, true);
+          continue;
+        }
+        codeContent = applyHunks(oldContent, hunks);
+        onLog(`🧩 Prepared ${hunks.length} hunk(s) for '${fileName}'`);
+      }
 
+      planned.push({ filePath, fileName, action, root, exists, oldContent, codeContent });
+    }
+
+    if (rejected.length) {
+      onLog('↩️ Nothing was written; asking the AI to send the changes again');
+      return { needMoreInfo: false, rejected };
+    }
+
+    for (const { filePath, fileName, action, root, exists, oldContent, codeContent } of planned) {
+      const isNewFile = action === 'create';
+      diffs.push([fileName, unifiedDiffLines(oldContent, codeContent), action]);
+
+      if (!overwrite) {
+        onLog(isNewFile ? `⚠️ New file diff prepared: ${fileName}` : `⚠️ Diff prepared: ${fileName}`);
+        continue;
+      }
+
+      if (exists) {
+        const rootDir = path.resolve(root) === path.resolve(currentDir)
+          ? backupDir
+          : path.join(backupDir, '_roots', `${path.basename(root)}-${hashContent(root).slice(0, 8)}`);
+        const ext = path.extname(filePath);
+        const backupPath = path.join(rootDir, path.dirname(path.relative(root, filePath)), `${path.basename(filePath, ext)}_${formatTimestamp()}${ext}`);
         ensureDir(path.dirname(backupPath));
         writeFile(backupPath, oldContent);
         onLog(`🗂 Backup: ${backupPath}`);
       }
 
-      let codeContent;
-      if (isNewFile) {
-        codeContent = rawContent;
-      } else {
-        const hunks = parseHunks(rawContent);
-        if (hunks.length === 0) {
-          onLog(`⚠️ No <hunk> tags found for '${fileName}' — skipping (nothing applied)`);
-          continue;
-        }
-        codeContent = applyHunks(oldContent, hunks);
-        onLog(`🧩 Applied ${hunks.length} hunk(s) to '${fileName}'`);
-      }
-
-      const diffLines = unifiedDiffLines(oldContent, codeContent);
-      diffs.push([fileName, diffLines, action]);
-
-      if (overwrite) {
-        ensureDir(path.dirname(path.resolve(filePath)));
-        writeFile(filePath, codeContent);
-        writtenFiles.push({ fileName, filePath, action });
-        onLog(isNewFile
-          ? `🆕 Created: ${filePath} (${codeContent.length} characters)`
-          : `💾 Saved: ${filePath} (${codeContent.length} characters)`);
-      } else {
-        onLog(isNewFile ? `⚠️ New file diff prepared: ${fileName}` : `⚠️ Diff prepared: ${fileName}`);
-      }
+      ensureDir(path.dirname(filePath));
+      writeFile(filePath, codeContent);
+      writtenFiles.push({ fileName, filePath, action });
+      onLog(isNewFile
+        ? `🆕 Created: ${filePath} (${codeContent.length} characters)`
+        : `💾 Saved: ${filePath} (${codeContent.length} characters)`);
     }
 
     let reportPath = null;

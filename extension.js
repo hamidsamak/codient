@@ -5,6 +5,7 @@ const os = require('os');
 const core = require('./core');
 const { ChatViewProvider } = require('./webviewProvider');
 const { getOpenEditorFiles } = require('./editorFiles');
+const { approveRoot } = require('./approveRoot');
 
 let outputChannel;
 let chatIdStatusBarItem;
@@ -473,6 +474,7 @@ async function runTaskInExtension({ question, selectedFiles, contextFiles, works
     profile: getCurrentProfile(),
     chatId,
     cwd: workspacePath,
+    approveRoot,
     customRules: getConfigValue('customRules', []),
     nonInteractive: true,
     onLog: logToChannel,

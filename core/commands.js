@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
+const { rootOf, isDirectory } = require('./workspace');
 
 const ALLOWED_COMMANDS = new Set([
   'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'sed', 'find',
@@ -81,12 +82,14 @@ function parsePipeline(cmd) {
 
   let shell = '';
   let hasToken = false;
+  let glob = false;
   let quote = null;
 
   const pushToken = () => {
-    if (hasToken) tokens.push({ text: cur, shell });
+    if (hasToken) tokens.push({ text: cur, shell, glob });
     cur = '';
     shell = '';
+    glob = false;
     hasToken = false;
   };
 
@@ -124,6 +127,7 @@ function parsePipeline(cmd) {
     if (FORBIDDEN_UNQUOTED.has(ch)) throw new Error(`character "${ch === '\n' ? '\\n' : ch}" is not allowed outside quotes`);
     if (/\s/.test(ch)) { pushToken(); continue; }
     cur += ch;
+    if ('*?['.includes(ch)) glob = true;
     shell += SAFE_UNQUOTED.test(ch) ? ch : `'${ch}'`;
     hasToken = true;
   }
@@ -135,26 +139,26 @@ function parsePipeline(cmd) {
   return segments;
 }
 
-function checkPathToken(text, cwd) {
-  if (text.startsWith('~')) throw new Error(`path "${text}" is not allowed`);
-  if (/(^|[\/\\])\.\.([\/\\]|$)/.test(text)) throw new Error(`path "${text}" goes outside the project`);
-  if (path.isAbsolute(text)) {
-    const resolved = path.resolve(text);
+function checkPathToken({ text, glob }, roots) {
+  let value = text;
+  const attached = /^(?:--[^=]+=|-[A-Za-z]+(?=[\/~]))(.*)$/.exec(text);
+  if (attached) value = attached[1];
 
-    const root = path.resolve(cwd);
-    const inside = resolved === root || resolved.startsWith(root + path.sep);
-    if (!inside && fs.existsSync(resolved)) throw new Error(`path "${text}" is outside the project`);
+  if (value.startsWith('~')) throw new Error(`path "${value}" is not allowed`);
+  if (/(^|[\/\\])\.\.([\/\\]|$)/.test(value)) throw new Error(`path "${value}" goes outside the project`);
+  if (!path.isAbsolute(value)) return;
 
-  }
+  const target = glob ? path.dirname(`${value.split(/[*?[]/)[0]}_`) : value;
+  if (fs.existsSync(target) && !rootOf(target, roots)) throw new Error(`path "${value}" is outside the allowed directories`);
 }
 
-function validateSegment(tokens, cwd) {
+function validateSegment(tokens, roots) {
   const name = tokens[0].text;
   if (!ALLOWED_COMMANDS.has(name)) throw new Error(`command "${name}" is not in the read-only allowlist`);
 
   const args = tokens.slice(1);
 
-  for (const t of args) checkPathToken(t.text, cwd);
+  for (const t of args) checkPathToken(t, roots);
 
   if (name === 'find') {
     for (const t of args) {
@@ -180,7 +184,11 @@ function validateSegment(tokens, cwd) {
 
   if (name === 'git') {
     let subIdx = 0;
-    while (subIdx < args.length && args[subIdx].text === '--no-pager') subIdx++;
+    while (subIdx < args.length) {
+      if (args[subIdx].text === '--no-pager') subIdx += 1;
+      else if (args[subIdx].text === '-C' && args[subIdx + 1] && isDirectory(args[subIdx + 1].text)) subIdx += 2;
+      else break;
+    }
     if (subIdx >= args.length) throw new Error('git requires a read-only subcommand (e.g. git --no-pager status, git --no-pager diff, git --no-pager log)');
     const sub = args[subIdx].text;
     if (!GIT_ALLOWED_SUBCOMMANDS.has(sub)) throw new Error(`git subcommand "${sub}" is not in the read-only allowlist`);
@@ -199,14 +207,14 @@ function validateSegment(tokens, cwd) {
   }
 }
 
-function validateCommand(cmd, cwd) {
+function validateCommand(cmd, cwd, roots = [cwd]) {
   const segments = parsePipeline(cmd);
   for (const seg of segments) {
     if (seg[0].text === 'git' && !(seg[1] && seg[1].text === '--no-pager')) {
       seg.splice(1, 0, { text: '--no-pager', shell: '--no-pager' });
     }
   }
-  for (const seg of segments) validateSegment(seg, cwd);
+  for (const seg of segments) validateSegment(seg, roots);
   return segments.map((seg) => seg.map((t) => t.shell).join(' ')).join(' | ');
 }
 
@@ -226,7 +234,7 @@ function truncate(text) {
   return text.slice(0, MAX_OUTPUT_CHARS) + `\n... [output truncated: ${text.length - MAX_OUTPUT_CHARS} more characters]`;
 }
 
-async function executeCommands(commands, cwd, { onLog = () => { } } = {}) {
+async function executeCommands(commands, cwd, { onLog = () => { }, roots = [cwd] } = {}) {
   const results = [];
   const list = commands.slice(0, MAX_COMMANDS_PER_ROUND);
 
@@ -241,7 +249,7 @@ async function executeCommands(commands, cwd, { onLog = () => { } } = {}) {
 
     let shellCommand;
     try {
-      shellCommand = validateCommand(command, cwd);
+      shellCommand = validateCommand(command, cwd, roots);
     } catch (e) {
       onLog(`   ❌ Rejected: ${e.message}`);
       results.push({ command, text: `$ ${command}\n[REJECTED] ${e.message}\n` });

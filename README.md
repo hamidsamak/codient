@@ -27,6 +27,7 @@ code --install-extension codient-*.vsix
 - 🤖 Multi-model AI support (Claude, ChatGPT, Gemini, DeepSeek)
 - 💬 Sidebar chat view with a keyboard shortcut
 - 📂 Analyze, edit, and create single or multiple files
+- 🗂️ Work across several project folders, with a confirmation prompt before access is granted
 - 📌 Preselect the files to edit, with a clear-selection button
 - 📎 Read-only context files for reference
 - 🔍 Read-only shell commands for project exploration before edits
@@ -60,6 +61,15 @@ From the chat you can write a prompt, choose the files, and send the request wit
 
 Your unsent prompt is kept even if the view reloads.
 
+### Multiple project folders
+
+Write a full folder path in your prompt (for example `/home/me/other-project`) to work with another project. Codient asks for your confirmation first, then sends that folder's structure to the AI. Access is granted per chat. Your home directory and anything above it cannot be granted.
+
+- Files outside the workspace are shown with absolute paths. Files inside it are shown with relative paths.
+- The AI can only edit files it has received with line numbers. If a file changed since, it is sent again before editing.
+- Read-only commands work in every allowed folder.
+- Backups of other folders are stored in `~/.codient/backups/_roots/`.
+- Chat state is stored in `~/.codient/chats/`.
 ---
 
 ## Commands
@@ -153,8 +163,6 @@ To restrict a large project to certain files, override the arrays in your worksp
 
 New chats include a project tree up to three levels deep. Entries from `.gitignore` and `.codientignore` are left out (exact names or extensions such as `*.log` only).
 
-
----
 ---
 
 ## Profiles
@@ -176,6 +184,7 @@ Each profile is stored under:
 ```
 
 You can have as many profiles as you need: `default`, `work`, `personal`, `client-x`, etc.
+
 ---
 
 ## Contributing
