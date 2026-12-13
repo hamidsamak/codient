@@ -297,6 +297,7 @@ async function runTask(options) {
     onLog = () => {},
     openReport = defaultOpenReport,
     resolveMissingFile = null,
+    customRules = [],
   } = options;
 
   const { backupDir, reportDir, profilesBaseDir, debugDir } = dirs();
@@ -335,7 +336,7 @@ async function runTask(options) {
       }
     }
 
-    const fullQuestion = buildPrompt(question, contextFiles, validFiles, cwd, { includeRules, includeContext });
+    const fullQuestion = buildPrompt(question, contextFiles, validFiles, cwd, { includeRules, includeContext, customRules });
 
     const sendResult = await sendPrompt(page, model, fullQuestion, {
       debug, debugDir, chatId: nav.valid ? nav.chatId : null, onLog,

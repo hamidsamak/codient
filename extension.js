@@ -473,6 +473,7 @@ async function runTaskInExtension({ question, selectedFiles, contextFiles, works
     profile: getCurrentProfile(),
     chatId,
     cwd: workspacePath,
+    customRules: getConfigValue('customRules', []),
     nonInteractive: true,
     onLog: logToChannel,
     openReport: async (reportPath) => {

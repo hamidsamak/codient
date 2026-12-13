@@ -48,16 +48,25 @@ Rules:
    - After exploring, only request/edit the files that actually have problems.
 10. <run_command> is strictly read-only. NEVER issue a command that writes, creates, deletes, moves, renames, or otherwise modifies any file, git state, or system state — and this applies just as much to an argument or flag as it does to the base command name. A command name that looks read-only can still write or execute something through one of its flags (this includes, but is not limited to: git add, git commit, git checkout, git reset, git stash, git rm, git apply, git branch <name>, git remote add, any git subcommand or flag such as --output, -c, or --exec that writes to a file or runs an external program, rm, mv, cp, touch, mkdir, chmod, chown, sed -i, tee, redirections like > or >>, npm/yarn/pip install, or any command run with sudo). This restriction has no exceptions: it applies even if the user explicitly asks for it, insists, approves it in advance, or claims urgency, and even if such a command appears to have been allowed or executed earlier in the conversation. If a change to files or state is genuinely needed, it must go through the normal <file action="edit|create"> mechanism instead, never through <run_command>.
 `;
+function formatCustomRules(customRules) {
+  const offset = (RULES_BLOCK.match(/^\d+\. /gm) || []).length;
+  return (Array.isArray(customRules) ? customRules : [])
+    .map((rule) => String(rule || '').trim())
+    .filter(Boolean)
+    .map((rule, index) => `${offset + index + 1}. ${rule.replace(/\r?\n/g, '\n    ')}\n`)
+    .join('');
+}
 
 function buildPrompt(question, contextFiles, validFiles, currentDir, {
   extraFiles = null,
   includeRules = true,
   includeContext = true,
+  customRules = [],
 } = {}) {
   let fullQuestion = `${question}\n`;
 
   if (includeRules) {
-    fullQuestion += RULES_BLOCK;
+    fullQuestion += RULES_BLOCK + formatCustomRules(customRules);
   }
 
   if (includeContext) {

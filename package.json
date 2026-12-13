@@ -178,6 +178,15 @@
           ],
           "description": "Directory names to exclude when scanning for code files. Add items via the Settings UI to exclude more (e.g. \"vendor\", \"storage\"), or replace the array entirely in a workspace .vscode/settings.json.",
           "order": 5
+        },
+        "codient.customRules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Custom rules appended after the built-in rules when a prompt is sent to the AI. Each item is one rule. They are sent together with the built-in rules, so changes take effect in a new chat.",
+          "order": 6
         }
       }
     },

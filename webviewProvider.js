@@ -215,6 +215,7 @@ class ChatViewProvider {
         chatId,
         cwd,
         nonInteractive: true,
+        customRules: this.getConfig('customRules', []),
         onLog: (line) => this.onLog(line),
       });
 
