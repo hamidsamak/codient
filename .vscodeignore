@@ -8,3 +8,4 @@ test/**
 .gitignore
 README.md
 CONTRIBUTING.md
+media/demo.gif

@@ -4,7 +4,7 @@ Codient is a standalone Visual Studio Code extension that brings **Claude, ChatG
 
 It is built for real-world development workflows: multi-file analysis, safe edits with automatic backups, change preview, and persistent browser-based sessions.
 
-![Codient demo](https://raw.githubusercontent.com/hamidsamak/codient/main/docs/demo.gif)
+![Codient demo](https://raw.githubusercontent.com/hamidsamak/codient/main/media/demo.gif)
 
 [Installation](#installation) · [Features](#features) · [Chat](#chat) · [Commands](#commands) · [Settings](#settings) · [Profiles](#profiles)
 
