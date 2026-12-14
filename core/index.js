@@ -7,7 +7,7 @@ const { ensureDir, readFile } = require('./fileOps');
 const { buildPrompt, collectFiles, buildTreeBlock } = require('./prompt');
 const {
   rootOf, displayPath, expandHome, extractDirs, suggestRoot, isGrantable, isDirectory,
-  hashContent, loadState, saveState, markSeen,
+  loadState, saveState, markSeen,
 } = require('./workspace');
 const { executeCommands } = require('./commands');
 const { showHistory, rollbackFile } = require('./backup');
@@ -103,9 +103,6 @@ async function waitDoneWithin(page, config, ms) {
   return false;
 }
 
-const MAX_REFRESH_FILES = 10;
-const MAX_REFRESH_CHARS = 200000;
-
 function chatIdFromUrl(url) {
   return url ? url.split(/[?#]/)[0].split('/').filter(Boolean).pop() : null;
 }
@@ -118,24 +115,6 @@ async function requestRoot(dir, state, approveRoot, onLog) {
   state.roots.push(dir);
   onLog(`📂 Access granted: ${dir}`);
   return true;
-}
-
-function staleFiles(state, cwd, roots, skip) {
-  const entries = [];
-  let size = 0;
-  for (const [filePath, hash] of Object.entries(state.seen)) {
-    if (entries.length >= MAX_REFRESH_FILES) break;
-    if (skip.has(filePath) || !rootOf(filePath, roots)) continue;
-    if (!fs.existsSync(filePath)) {
-      delete state.seen[filePath];
-      continue;
-    }
-    const content = readFile(filePath);
-    if (hashContent(content) === hash || size + content.length > MAX_REFRESH_CHARS) continue;
-    size += content.length;
-    entries.push([displayPath(cwd, filePath), filePath, content]);
-  }
-  return entries;
 }
 
 async function runResponseLoop(page, model, opts) {
@@ -422,14 +401,9 @@ async function runTask(options) {
     }
     const treeDirs = includeContext ? state.roots.filter(isDirectory) : newRoots;
 
-    const sentPaths = new Set(validFiles.map(([, filePath]) => path.resolve(filePath)));
-    const refreshed = staleFiles(state, cwd, [cwd, ...state.roots], sentPaths);
-    if (refreshed.length) onLog(`🔄 Sending ${refreshed.length} changed file(s) again`);
-
     const fullQuestion = buildPrompt(question, contextFiles, validFiles, cwd, {
       includeRules, includeContext, customRules, treeDirs,
       includeWorkspaceRules: includeRules || !state.workspaceRules,
-      extraFiles: refreshed,
     });
 
     const sendResult = await sendPrompt(page, model, fullQuestion, {
@@ -443,7 +417,6 @@ async function runTask(options) {
     const persist = () => saveState(model, usedChatId || chatIdFromUrl(guessChatUrl(page, model)), state);
     state.workspaceRules = true;
     markSeen(state, validFiles.map(([name, filePath]) => [name, filePath, readFile(filePath)]));
-    markSeen(state, refreshed);
     persist();
 
     const loop = await runResponseLoop(page, model, {
