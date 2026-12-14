@@ -42,8 +42,8 @@ class ChatViewProvider {
           await this.handleAsk(msg);
         } else if (msg.type === 'pickFiles') {
           await this.handlePickFiles(msg);
-        } else if (msg.type === 'saveHtml') {
-          await this.handleSaveHtml(msg);
+        } else if (msg.type === 'openHtml') {
+          await this.handleOpenHtml(msg);
         } else if (msg.type === 'resume') {
           await this.handleResume();
         } else if (msg.type === 'ready') {
@@ -383,25 +383,37 @@ class ChatViewProvider {
 
   }
 
-  async handleSaveHtml(msg) {
+  cleanOldChatFiles(dir) {
+    const maxAge = 7 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        const file = path.join(dir, name);
+        try {
+          if (now - fs.statSync(file).mtimeMs > maxAge) fs.unlinkSync(file);
+        } catch {
+        }
+      }
+    } catch {
+    }
+  }
+
+  async handleOpenHtml(msg) {
     const html = String(msg.html || '');
     if (!html) return;
+
 
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    const baseDir = this.getWorkspaceRoot() || os.homedir();
+    const dir = path.join(os.tmpdir(), 'codient-chats');
 
-    const target = await vscode.window.showSaveDialog({
-      defaultUri: vscode.Uri.file(path.join(baseDir, `codient-chat-${stamp}.html`)),
-      filters: { HTML: ['html'] },
-      title: 'Save chat as HTML',
-    });
-    if (!target) return;
+    fs.mkdirSync(dir, { recursive: true });
+    this.cleanOldChatFiles(dir);
 
-    fs.writeFileSync(target.fsPath, html, 'utf8');
-    const choice = await vscode.window.showInformationMessage(`💾 Chat saved: ${path.basename(target.fsPath)}`, 'Open');
-    if (choice === 'Open') await vscode.env.openExternal(target);
+    const file = path.join(dir, `codient-chat-${stamp}.html`);
+    fs.writeFileSync(file, html, 'utf8');
+    await vscode.env.openExternal(vscode.Uri.file(file));
   }
 
   getHtml() {

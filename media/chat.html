@@ -50,6 +50,10 @@
     #toolbar.hidden {
       display: none;
     }
+    .linkBtn.confirming {
+      color: var(--vscode-errorForeground, #f14c4c);
+      font-weight: 600;
+    }
 
     #log {
       flex: 1;
@@ -497,7 +501,7 @@
 
 <body>
   <div id="toolbar">
-    <button type="button" class="linkBtn" id="saveChat" title="Save this chat as an HTML file">Save as HTML</button>
+    <button type="button" class="linkBtn" id="saveChat" title="Open this chat in your browser">Open in browser</button>
     <button type="button" class="linkBtn" id="clearChat" title="Clear this chat">Clear</button>
   </div>
   <div id="log"></div>
@@ -541,6 +545,18 @@
     // Save/Clear buttons are only useful when there is something in the chat
     function updateToolbar() {
       toolbarEl.classList.toggle('hidden', history.length === 0);
+      if (history.length === 0) resetClearConfirm();
+    }
+
+    const CLEAR_CONFIRM_DELAY = 4000;
+    const clearBtnEl = document.getElementById('clearChat');
+    let clearConfirmTimer = null;
+
+    function resetClearConfirm() {
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = null;
+      clearBtnEl.classList.remove('confirming');
+      clearBtnEl.textContent = 'Clear';
     }
 
     function saveState() {
@@ -1175,14 +1191,22 @@
     document.getElementById('addContextFile').addEventListener('click', () => {
       vscode.postMessage({ type: 'pickFiles', target: 'context', editFiles: getEffectiveEditFiles() });
     });
-    document.getElementById('clearChat').addEventListener('click', () => {
+    clearBtnEl.addEventListener('click', () => {
+      if (clearConfirmTimer === null) {
+        clearBtnEl.classList.add('confirming');
+        clearBtnEl.textContent = 'Click again to confirm';
+        clearConfirmTimer = setTimeout(resetClearConfirm, CLEAR_CONFIRM_DELAY);
+
+        return;
+      }
+      resetClearConfirm();
       history = [];
       logEl.innerHTML = '';
       saveState();
     });
     document.getElementById('saveChat').addEventListener('click', () => {
       if (history.length === 0) return;
-      vscode.postMessage({ type: 'saveHtml', html: buildExportHtml() });
+      vscode.postMessage({ type: 'openHtml', html: buildExportHtml() });
     });
 
     sendEl.addEventListener('click', sendMessage);
