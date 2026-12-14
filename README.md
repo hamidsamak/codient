@@ -33,7 +33,7 @@ code --install-extension codient-*.vsix
 - 🔍 Read-only shell commands for project exploration before edits
 - 💾 Changes applied with automatic backups
 - 👁️ Preview changes before applying them
-- 🧾 Inline diffs, copy buttons, and HTML export in the chat
+- 🧾 Inline diffs, copy buttons, and opening the chat in your browser
 - 🔗 Continue a specific conversation with a saved chat ID
 - 🔁 Retry failed messages and resume interrupted tasks
 - 📝 Prompt draft is preserved when the webview reloads
@@ -58,6 +58,8 @@ From the chat you can write a prompt, choose the files, and send the request wit
 - **+ Context files** selects read-only reference files.
 - **Retry** resends a failed message.
 - **Resume** appears if the browser was closed during a request.
+- **Open in browser** (top bar) opens the whole chat as a standalone page in your default browser. Save it from there if you want to keep it.
+- **Clear** (top bar) clears the chat. Click it twice to confirm.
 
 Your unsent prompt is kept even if the view reloads.
 
@@ -66,10 +68,11 @@ Your unsent prompt is kept even if the view reloads.
 Write a full folder path in your prompt (for example `/home/me/other-project`) to work with another project. Codient asks for your confirmation first, then sends that folder's structure to the AI. Access is granted per chat. Your home directory and anything above it cannot be granted.
 
 - Files outside the workspace are shown with absolute paths. Files inside it are shown with relative paths.
-- The AI can only edit files it has received with line numbers. If a file changed since, it is sent again before editing.
+- The AI can only edit files it has received with line numbers. If a file changed since it was received, the edit is rejected and the latest version is sent to the AI to try again.
 - Read-only commands work in every allowed folder.
 - Backups of other folders are stored in `~/.codient/backups/_roots/`.
 - Chat state is stored in `~/.codient/chats/`.
+
 ---
 
 ## Commands
