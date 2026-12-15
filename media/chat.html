@@ -50,6 +50,7 @@
     #toolbar.hidden {
       display: none;
     }
+
     .linkBtn.confirming {
       color: var(--vscode-errorForeground, #f14c4c);
       font-weight: 600;
@@ -62,6 +63,7 @@
       padding: 8px;
       font-size: 12px;
     }
+
     #log,
     #log * {
       -webkit-user-select: text;
@@ -119,6 +121,7 @@
       opacity: .5;
       cursor: default;
     }
+
     .msgActions {
       display: flex;
       flex-wrap: wrap;
@@ -1118,6 +1121,14 @@
         '.diffLine.add{color:#2e7d32}',
         '.diffLine.del{color:#c62828}',
         '.diffLine.sep{color:#57606a}',
+        '#chatNav{position:fixed;top:50%;right:10px;transform:translateY(-50%);display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-height:80vh;z-index:10}',
+        '.navItem{position:relative;display:block;width:28px;height:10px;cursor:pointer}',
+        '.navItem::before{content:"";position:absolute;right:0;top:4px;width:12px;height:2px;border-radius:2px;background:#8c959f;transition:width .15s,background .15s}',
+        '.navItem:hover::before,.navItem.active::before{width:22px;background:#0969da}',
+        '.navTip{display:none;position:absolute;right:34px;top:50%;transform:translateY(-50%);width:max-content;max-width:280px;padding:6px 10px;border-radius:6px;background:#1f2328;color:#fff;font-size:12px;line-height:1.4;white-space:normal;word-break:break-word;box-shadow:0 2px 8px rgba(0,0,0,.25);pointer-events:none}',
+        '.navItem:hover .navTip{display:block}',
+        '.msg.user{scroll-margin-top:16px}',
+        '@media (max-width:700px){#chatNav{display:none}}',
         '@media (prefers-color-scheme: dark){',
         'body{color:#e6edf3;background:#0d1117}',
         '.msg.user{background:#16233a;border-color:#58a6ff}',
@@ -1127,8 +1138,53 @@
         '.diffLine.add{color:#7ee787}',
         '.diffLine.del{color:#ff7b72}',
         '.diffLine.sep{color:#8b949e}',
+        '.navItem::before{background:#6e7681}',
+        '.navItem:hover::before,.navItem.active::before{background:#58a6ff}',
+        '.navTip{background:#30363d;color:#e6edf3}',
         '}'
       ].join('\n');
+      const navScript = `
+(function () {
+  var msgs = document.querySelectorAll(".msg.user");
+  var nav = document.getElementById("chatNav");
+  if (!msgs.length) { nav.style.display = "none"; return; }
+  var items = [];
+  msgs.forEach(function (m, i) {
+    m.id = "userMsg" + (i + 1);
+    var a = document.createElement("a");
+    a.href = "#" + m.id;
+    a.className = "navItem";
+    var tip = document.createElement("span");
+    tip.className = "navTip";
+    tip.setAttribute("dir", "auto");
+    var txt = m.textContent.trim().split(/\\s+/).join(" ");
+
+    tip.textContent = txt.length > 140 ? txt.slice(0, 140) + "\\u2026" : txt;
+    a.appendChild(tip);
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      m.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    nav.appendChild(a);
+    items.push(a);
+  });
+  var ticking = false;
+  function update() {
+    ticking = false;
+    var line = window.innerHeight * 0.3;
+    var cur = 0;
+    msgs.forEach(function (m, i) {
+      if (m.getBoundingClientRect().top <= line) cur = i;
+    });
+    items.forEach(function (a, i) { a.classList.toggle("active", i === cur); });
+  }
+  window.addEventListener("scroll", function () {
+    if (!ticking) { ticking = true; requestAnimationFrame(update); }
+  }, { passive: true });
+  window.addEventListener("resize", update);
+  update();
+})();
+`;
 
       return [
         '<!DOCTYPE html>',
@@ -1144,6 +1200,8 @@
         '<body>',
         '<h1>Codient Chat</h1>',
         parts.join('\n'),
+        '<nav id="chatNav" aria-label="User messages"></nav>',
+        '<script>' + navScript + '<\/script>',
         '</body>',
         '</html>',
         ''
