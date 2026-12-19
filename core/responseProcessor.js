@@ -97,7 +97,7 @@ async function processResponse(page, model, options) {
       const commands = commandMatches.map((m) => ({ reason: m[1], command: m[2] }));
       return { needMoreInfo: false, runCommands: true, commands };
     }
-    const needMoreMatch = fullText.match(NEED_MORE_INFO_RE);
+    const needMoreMatch = /^\s*<file\s/m.test(fullText) ? null : fullText.match(NEED_MORE_INFO_RE);
     if (needMoreMatch) {
       const reason = needMoreMatch[1];
       const requestedFiles = needMoreMatch[2].split(',').map((f) => f.trim());
