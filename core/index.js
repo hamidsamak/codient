@@ -18,6 +18,7 @@ const {
 } = require('./browser');
 const { processResponse, analyzeLastResponse } = require('./responseProcessor');
 const { MODEL_CONFIG, resolveTargetUrl } = require('./modelConfig');
+const { confirmInPage } = require('./pageDialog');
 
 const HOME_DIR = os.homedir();
 const BASE_DIR = path.join(HOME_DIR, '.codient');
@@ -116,6 +117,23 @@ async function requestRoot(dir, state, approveRoot, onLog) {
   onLog(`📂 Access granted: ${dir}`);
   return true;
 }
+const ROOT_APPROVAL_MESSAGE = 'Allow Codient to read and edit files in this folder for the current chat?';
+
+function pageConfirm(page, fallback) {
+  return async (message, lines) => {
+    try {
+      const answer = await confirmInPage(page, message, lines);
+      if (typeof answer === 'boolean') return answer;
+    } catch {
+    }
+    return fallback ? Boolean(await fallback(message, lines)) : false;
+  };
+}
+
+function pageApprover(page, approveRoot) {
+  if (!approveRoot) return null;
+  return (dir) => pageConfirm(page, () => approveRoot(dir))(ROOT_APPROVAL_MESSAGE, [dir]);
+}
 
 async function runResponseLoop(page, model, opts) {
   const {
@@ -131,6 +149,7 @@ async function runResponseLoop(page, model, opts) {
   let unresolved = null;
 
   const followUp = (files, extra = {}) => sendFollowUp(page, model, files, { debug, debugDir, onLog, ...extra });
+  const approve = pageApprover(page, approveRoot);
 
   for (let round = 0; round < maxRounds; round++) {
     const roots = [cwd, ...state.roots];
@@ -194,7 +213,7 @@ async function runResponseLoop(page, model, opts) {
       const known = rootOf(filePath, [cwd, ...state.roots]);
       if (!known) {
         const dir = suggestRoot(filePath);
-        if (!(await requestRoot(dir, state, approveRoot, onLog))) {
+        if (!(await requestRoot(dir, state, approve, onLog))) {
           notes.push(`Access to ${reqFile} was not granted. Do not change anything there.`);
           continue;
         }
@@ -393,11 +412,12 @@ async function runTask(options) {
     }
 
     const state = loadState(model, usedChatId);
+    const approve = pageApprover(page, approveRoot);
 
     const newRoots = [];
     for (const dir of extractDirs(question)) {
       if (rootOf(dir, [cwd, ...state.roots])) continue;
-      if (await requestRoot(dir, state, approveRoot, onLog)) newRoots.push(dir);
+      if (await requestRoot(dir, state, approve, onLog)) newRoots.push(dir);
     }
     const treeDirs = includeContext ? state.roots.filter(isDirectory) : newRoots;
 
